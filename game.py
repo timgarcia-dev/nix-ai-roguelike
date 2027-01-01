@@ -14,10 +14,12 @@ console = Console()
 
 LLM_ERRORS = (ollama.ResponseError, ollama.RequestError, ValidationError, OSError, ValueError)
 
+
 class LootItem(BaseModel):
     name: str = Field(..., description="Short fantasy item name.")
     kind: Literal["healing", "weapon", "relic"] = Field(default="healing")
     power: int = Field(default=4, ge=1, le=12, description="Heal HP, +ATK bonus, or relic burst damage.")
+
 
 class RoomEncounter(BaseModel):
     atmosphere: str = Field(..., description="1-2 vivid sentences describing the dungeon room.")
@@ -26,11 +28,13 @@ class RoomEncounter(BaseModel):
     enemy_attack: int = Field(default=0, ge=0, le=7)
     loot: LootItem | None = Field(default=None, description="Optional item found in the chamber.")
 
+
 class DialogueTurn(BaseModel):
     reply: str = Field(..., description="1-3 sentence in-character response from the creature.")
     mood: str = Field(..., description="One-word mood: hostile, wary, intrigued, amused, or peaceful.")
     persuaded: bool = Field(..., description="True only if the creature decides to stop fighting and let the player pass.")
     attacks_now: bool = Field(..., description="True if the player insulted or provoked the creature into attacking immediately.")
+
 
 class Player(BaseModel):
     char_class: Literal["Warrior", "Rogue", "Scholar"]
@@ -39,6 +43,7 @@ class Player(BaseModel):
     atk_bonus: int
     crit_chance: float
     inventory: list[LootItem] = Field(default_factory=list)
+
 
 CLASSES: dict[str, dict] = {
     "1": {
@@ -67,6 +72,7 @@ CLASSES: dict[str, dict] = {
     },
 }
 
+
 def create_player(choice: str) -> Player:
     spec = CLASSES.get(choice, CLASSES["1"])
     return Player(
@@ -77,6 +83,7 @@ def create_player(choice: str) -> Player:
         crit_chance=spec["crit_chance"],
         inventory=[spec["starter"].model_copy()],
     )
+
 
 def generate_room(x: int, y: int, depth: int, char_class: str = "Warrior") -> RoomEncounter:
     """Ask the local Ollama Dungeon Master for a schema-locked room or final boss encounter."""
@@ -130,6 +137,7 @@ def generate_room(x: int, y: int, depth: int, char_class: str = "Warrior") -> Ro
             loot=LootItem(name="Bitter Tonic", kind="healing", power=5) if not has_enemy else None,
         )
 
+
 def talk_to_creature(
     enemy_name: str,
     atmosphere: str,
@@ -164,6 +172,7 @@ def talk_to_creature(
             attacks_now=False,
         )
 
+
 def use_inventory_item(player: Player, room: RoomEncounter) -> bool:
     """Prompt player to use/equip an item from their backpack. Returns True if an item was used."""
     if not player.inventory:
@@ -197,6 +206,7 @@ def use_inventory_item(player: Player, room: RoomEncounter) -> bool:
             console.print(f"[bold magenta]{item.name} hums with warmth, restoring {healed} HP.[/]")
     return True
 
+
 def render_map(px: int, py: int, visited: set[tuple[int, int]]) -> str:
     rows = []
     for y in range(GRID_SIZE):
@@ -212,6 +222,7 @@ def render_map(px: int, py: int, visited: set[tuple[int, int]]) -> str:
                 cells.append("[blue]?[/]")
         rows.append(" ".join(cells))
     return "\n".join(rows)
+
 
 def play() -> None:
     console.print(Panel("[bold cyan]NIX-AI-ROGUELIKE[/]\nChoose your class and reach [bold yellow]X[/] to escape!"))
@@ -236,77 +247,87 @@ def play() -> None:
 
         if room.loot:
             player.inventory.append(room.loot)
-Use code with caution.
-console.print(f"[bold green]Picked up {room.loot.name} ({room.loot.kind}, power {room.loot.power})![/]")
-room.loot = None
-chat_history: list[dict[str, str]] = []
-while room.enemy_name and room.enemy_hp > 0 and player.hp > 0:
-console.print(f"[bold red]{room.enemy_name}[/] blocks your path! (Enemy HP: {room.enemy_hp})")
-act = Prompt.ask(
-r"Action ([a]ttack, [t]alk, [u]se item, [f]lee)",
-choices=["a", "t", "u", "f"],
-default="a",
-)
-if act == "a":
-base = random.randint(4, 7) + player.atk_bonus
-crit = random.random() < player.crit_chance
-dmg = base * 2 if crit else base
-room.enemy_hp = max(0, room.enemy_hp - dmg)
-tag = " bold yellow[/]" if crit else ""
-console.print(f"You strike {room.enemy_name} for [bold]{dmg}[/] damage!{tag}")
-if room.enemy_hp > 0:
-player.hp = max(0, player.hp - room.enemy_attack)
-console.print(f"{room.enemy_name} hits back for [red]{room.enemy_attack}[/] damage!")
-elif act == "u":
-use_inventory_item(player, room)
-elif act == "t":
-console.print(f"[dim]Speaking with {room.enemy_name} (type 'done' to step back)[/]")
-while True:
-pitch = Prompt.ask("[bold cyan]You[/]")
-if pitch.strip().lower() in {"done", "exit", "bye"}:
-break
-with console.status(f"[cyan]{room.enemy_name} considers your words...[/]"):
-turn = talk_to_creature(
-room.enemy_name, room.atmosphere, chat_history, pitch, player.char_class
-)
-console.print(f"[bold yellow]{room.enemy_name}[/] dim[/]: [italic]"{turn.reply}"[/]")
-if turn.persuaded:
-console.print(f"[bold green]{room.enemy_name} stands down and lets you pass![/]")
-room.enemy_hp = 0
-break
-if turn.attacks_now:
-player.hp = max(0, player.hp - room.enemy_attack)
-console.print(f"[red]{room.enemy_name} lunges mid-conversation for {room.enemy_attack} damage![/]")
-break
-else:
-console.print("[yellow]You scramble back toward the entrance![/]")
-px = max(0, px - 1)
-break
-if player.hp <= 0:
-console.print("[bold red]You fell in the depths. Game Over![/]")
-return
-if (px, py) == (GRID_SIZE - 1, GRID_SIZE - 1) and room.enemy_hp <= 0:
-console.print(f"[bold gold1]You vanquished {room.enemy_name} and escaped the dungeon! Victory![/]")
-return
-move = Prompt.ask("Move (w/a/s/d, [u]se item, or q to quit)", choices=["w", "a", "s", "d", "u", "q"])
-if move == "q":
-return
-if move == "u":
-use_inventory_item(player, room)
-continue
-nx, ny = px, py
-if move == "w":
-ny = max(0, py - 1)
-elif move == "s":
-ny = min(GRID_SIZE - 1, py + 1)
-elif move == "a":
-nx = max(0, px - 1)
-elif move == "d":
-nx = min(GRID_SIZE - 1, px + 1)
-px, py = nx, ny
-if (px, py) not in rooms:
-with console.status("[cyan]The Dungeon Master weaves the next chamber...[/]"):
-rooms[(px, py)] = generate_room(px, py, px + py + 1, player.char_class)
-visited.add((px, py))
-if name == "main":
-play()
+            console.print(f"[bold green]Picked up {room.loot.name} ({room.loot.kind}, power {room.loot.power})![/]")
+            room.loot = None
+
+        chat_history: list[dict[str, str]] = []
+        while room.enemy_name and room.enemy_hp > 0 and player.hp > 0:
+            console.print(f"[bold red]{room.enemy_name}[/] blocks your path! (Enemy HP: {room.enemy_hp})")
+            act = Prompt.ask(
+                r"Action (\[a]ttack, \[t]alk, \[u]se item, \[f]lee)",
+                choices=["a", "t", "u", "f"],
+                default="a",
+            )
+            if act == "a":
+                base = random.randint(4, 7) + player.atk_bonus
+                crit = random.random() < player.crit_chance
+                dmg = base * 2 if crit else base
+                room.enemy_hp = max(0, room.enemy_hp - dmg)
+                tag = " [bold yellow](CRIT!)[/]" if crit else ""
+                console.print(f"You strike {room.enemy_name} for [bold]{dmg}[/] damage!{tag}")
+                if room.enemy_hp > 0:
+                    player.hp = max(0, player.hp - room.enemy_attack)
+                    console.print(f"{room.enemy_name} hits back for [red]{room.enemy_attack}[/] damage!")
+            elif act == "u":
+                use_inventory_item(player, room)
+            elif act == "t":
+                console.print(f"[dim]Speaking with {room.enemy_name} (type 'done' to step back)[/]")
+                while True:
+                    pitch = Prompt.ask("[bold cyan]You[/]")
+                    if pitch.strip().lower() in {"done", "exit", "bye"}:
+                        break
+                    with console.status(f"[cyan]{room.enemy_name} considers your words...[/]"):
+                        turn = talk_to_creature(
+                            room.enemy_name, room.atmosphere, chat_history, pitch, player.char_class
+                        )
+                    console.print(f"[bold yellow]{room.enemy_name}[/] [dim]({turn.mood})[/]: [italic]\"{turn.reply}\"[/]")
+                    if turn.persuaded:
+                        console.print(f"[bold green]{room.enemy_name} stands down and lets you pass![/]")
+                        room.enemy_hp = 0
+                        break
+                    if turn.attacks_now:
+                        player.hp = max(0, player.hp - room.enemy_attack)
+                        console.print(f"[red]{room.enemy_name} lunges mid-conversation for {room.enemy_attack} damage![/]")
+                        break
+            else:
+                console.print("[yellow]You scramble back toward the entrance![/]")
+                px = max(0, px - 1)
+                break
+
+        if player.hp <= 0:
+            console.print("[bold red]You fell in the depths. Game Over![/]")
+            return
+
+        if (px, py) == (GRID_SIZE - 1, GRID_SIZE - 1) and room.enemy_hp <= 0:
+            console.print(f"[bold gold1]You vanquished {room.enemy_name} and escaped the dungeon! Victory![/]")
+            return
+
+        move = Prompt.ask(
+            r"Move (w/a/s/d, \[u]se item, or q to quit)",
+            choices=["w", "a", "s", "d", "u", "q"],
+        )
+        if move == "q":
+            return
+        if move == "u":
+            use_inventory_item(player, room)
+            continue
+
+        nx, ny = px, py
+        if move == "w":
+            ny = max(0, py - 1)
+        elif move == "s":
+            ny = min(GRID_SIZE - 1, py + 1)
+        elif move == "a":
+            nx = max(0, px - 1)
+        elif move == "d":
+            nx = min(GRID_SIZE - 1, px + 1)
+
+        px, py = nx, ny
+        if (px, py) not in rooms:
+            with console.status("[cyan]The Dungeon Master weaves the next chamber...[/]"):
+                rooms[(px, py)] = generate_room(px, py, px + py + 1, player.char_class)
+        visited.add((px, py))
+
+
+if __name__ == "__main__":
+    play()

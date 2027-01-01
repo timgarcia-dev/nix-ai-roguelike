@@ -2,6 +2,7 @@ from unittest.mock import patch
 
 from game import create_player, generate_room, render_map, talk_to_creature
 
+
 def test_create_player_classes():
     warrior = create_player("1")
     rogue = create_player("2")
