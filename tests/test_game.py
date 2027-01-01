@@ -1,6 +1,12 @@
 from unittest.mock import patch
 
-from game import create_player, generate_room, render_map, talk_to_creature
+from game import (
+    create_player,
+    generate_room,
+    generate_theme_flavor,
+    render_map,
+    talk_to_creature,
+)
 
 
 def test_create_player_classes():
@@ -58,3 +64,10 @@ def test_generate_room_passes_custom_theme_to_llm(mock_chat):
     sent_prompt = mock_chat.call_args.kwargs["messages"][0]["content"]
     assert "cyberpunk space station" in sent_prompt
     assert room.enemy_name == "Rogue Security Drone"
+
+
+@patch("game.ollama.chat")
+def test_generate_theme_flavor_returns_clean_verb(mock_chat):
+    mock_chat.return_value = {"message": {"content": '{"attack_verb": "Blast!"}'}}
+    flavor = generate_theme_flavor("cyberpunk space station")
+    assert flavor.attack_verb == "blast"

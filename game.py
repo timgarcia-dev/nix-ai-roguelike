@@ -93,6 +93,36 @@ def describe_theme(theme: str) -> str:
     return cleaned
 
 
+class ThemeFlavor(BaseModel):
+    attack_verb: str = Field(
+        default="strike",
+        description="Single lowercase action verb matching the theme (e.g. slash, blast, hack, smite).",
+    )
+
+
+def generate_theme_flavor(theme: str) -> ThemeFlavor:
+    """Generate a single theme-matched combat verb at world creation."""
+    world_theme = describe_theme(theme)
+    if theme.strip().lower() in {"", "classic"}:
+        return ThemeFlavor(attack_verb="strike")
+    prompt = (
+        f"Give ONE single lowercase combat attack verb that fits a '{world_theme}' setting "
+        "(for example: slash, blast, hack, shoot, punch, hex). Return only one word."
+    )
+    try:
+        res = ollama.chat(
+            model=MODEL,
+            messages=[{"role": "user", "content": prompt}],
+            format=ThemeFlavor.model_json_schema(),
+            options={"temperature": 0.4},
+        )
+        flavor = ThemeFlavor.model_validate_json(res["message"]["content"])
+        word = "".join(ch for ch in flavor.attack_verb.strip().lower() if ch.isalpha())
+        return ThemeFlavor(attack_verb=word or "strike")
+    except LLM_ERRORS:
+        return ThemeFlavor(attack_verb="strike")
+
+
 def generate_room(
     x: int,
     y: int,
@@ -272,6 +302,7 @@ def play() -> None:
 
     px, py = 0, 0
     with console.status(f"[cyan]Generating '{theme}' world...[/]"):
+        flavor = generate_theme_flavor(theme)
         rooms: dict[tuple[int, int], RoomEncounter] = {(0, 0): generate_room(0, 0, 1, player.char_class, theme)}
     visited = {(0, 0)}
 
@@ -293,8 +324,10 @@ def play() -> None:
         chat_history: list[dict[str, str]] = []
         while room.enemy_name and room.enemy_hp > 0 and player.hp > 0:
             console.print(f"[bold red]{room.enemy_name}[/] blocks your path! (Enemy HP: {room.enemy_hp})")
+            verb = flavor.attack_verb
+            attack_label = f"\\[a]{verb[1:]}" if verb.startswith("a") and len(verb) > 1 else f"\\[a] ({verb})"
             act = Prompt.ask(
-                r"Action (\[a]ttack, \[t]alk, \[u]se item, \[f]lee)",
+                f"Action ({attack_label}, \\[t]alk, \\[u]se item, \\[f]lee)",
                 choices=["a", "t", "u", "f"],
                 default="a",
             )
@@ -304,7 +337,7 @@ def play() -> None:
                 dmg = base * 2 if crit else base
                 room.enemy_hp = max(0, room.enemy_hp - dmg)
                 tag = " [bold yellow](CRIT!)[/]" if crit else ""
-                console.print(f"You strike {room.enemy_name} for [bold]{dmg}[/] damage!{tag}")
+                console.print(f"You {flavor.attack_verb} {room.enemy_name} for [bold]{dmg}[/] damage!{tag}")
                 if room.enemy_hp > 0:
                     player.hp = max(0, player.hp - room.enemy_attack)
                     console.print(f"{room.enemy_name} hits back for [red]{room.enemy_attack}[/] damage!")
