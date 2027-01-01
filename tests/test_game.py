@@ -3,7 +3,8 @@ from unittest.mock import patch
 from game import (
     create_player,
     generate_room,
-    generate_theme_archetypes, generate_theme_flavor,
+    generate_theme_archetypes,
+    generate_theme_flavor,
     render_map,
     talk_to_creature,
 )
@@ -17,6 +18,7 @@ def test_create_player_classes():
     assert rogue.char_class == "Rogue" and rogue.crit_chance == 0.40
     assert scholar.char_class == "Scholar" and scholar.inventory[0].name == "Arcane Surge"
 
+
 @patch("game.ollama.chat")
 def test_generate_room_parses_structured_llm_output_with_loot(mock_chat):
     mock_chat.return_value = {
@@ -29,11 +31,13 @@ def test_generate_room_parses_structured_llm_output_with_loot(mock_chat):
     assert room.loot is not None
     assert room.loot.kind == "weapon"
 
+
 @patch("game.ollama.chat", side_effect=OSError("Ollama offline"))
 def test_generate_final_boss_fallback(mock_chat):
     boss_room = generate_room(4, 4, 9, "Rogue")
     assert boss_room.enemy_name == "Obsidian Wyrm"
     assert boss_room.enemy_hp == 24
+
 
 @patch("game.ollama.chat")
 def test_talk_to_creature_tracks_history_and_persuasion(mock_chat):
@@ -46,6 +50,7 @@ def test_talk_to_creature_tracks_history_and_persuasion(mock_chat):
     turn = talk_to_creature("Sphinx", "Dusty vault", history, "What walks on four legs?", "Scholar")
     assert turn.persuaded is True
     assert len(history) == 2
+
 
 def test_render_map_marks_player_and_exit():
     rendered = render_map(0, 0, {(0, 0)})
@@ -67,9 +72,9 @@ def test_generate_room_passes_custom_theme_to_llm(mock_chat):
 
 
 @patch("game.ollama.chat")
-def test_generate_theme_archetypes, generate_theme_flavor_returns_clean_verb(mock_chat):
+def test_generate_theme_flavor_returns_clean_verb(mock_chat):
     mock_chat.return_value = {"message": {"content": '{"attack_verb": "Blast!"}'}}
-    flavor = generate_theme_archetypes, generate_theme_flavor("cyberpunk space station")
+    flavor = generate_theme_flavor("cyberpunk space station")
     assert flavor.attack_verb == "blast"
 
 
