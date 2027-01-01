@@ -1,0 +1,22 @@
+[project]
+name = "nix-ai-roguelike"
+version = "0.1.0"
+description = "Terminal roguelike dungeon crawler with a Pydantic-constrained Ollama Dungeon Master"
+requires-python = ">=3.12"
+dependencies = [
+    "ollama",
+    "pydantic",
+    "rich",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "ruff",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
