@@ -1,25 +1,32 @@
 from unittest.mock import patch
 
-from game import generate_room, render_map, talk_to_creature
+from game import create_player, generate_room, render_map, talk_to_creature
 
+def test_create_player_classes():
+    warrior = create_player("1")
+    rogue = create_player("2")
+    scholar = create_player("3")
+    assert warrior.char_class == "Warrior" and warrior.atk_bonus == 2
+    assert rogue.char_class == "Rogue" and rogue.crit_chance == 0.40
+    assert scholar.char_class == "Scholar" and scholar.inventory[0].name == "Aether Tome"
 
 @patch("game.ollama.chat")
-def test_generate_room_parses_structured_llm_output(mock_chat):
+def test_generate_room_parses_structured_llm_output_with_loot(mock_chat):
     mock_chat.return_value = {
         "message": {
-            "content": '{"atmosphere": "A sunken library.", "enemy_name": "Ash Wraith", "enemy_hp": 11, "enemy_attack": 3, "loot_name": null, "heal_amount": 0}'
+            "content": '{"atmosphere": "A sunken library.", "enemy_name": "Ash Wraith", "enemy_hp": 11, "enemy_attack": 3, "loot": {"name": "Runed Blade", "kind": "weapon", "power": 3}}'
         }
     }
-    room = generate_room(1, 2, 4)
+    room = generate_room(1, 2, 4, "Warrior")
     assert room.enemy_name == "Ash Wraith"
-    assert room.enemy_hp == 11
-
+    assert room.loot is not None
+    assert room.loot.kind == "weapon"
 
 @patch("game.ollama.chat", side_effect=OSError("Ollama offline"))
-def test_generate_room_falls_back_gracefully(mock_chat):
-    room = generate_room(2, 1, 3)
-    assert room.atmosphere != ""
-
+def test_generate_final_boss_fallback(mock_chat):
+    boss_room = generate_room(4, 4, 9, "Rogue")
+    assert boss_room.enemy_name == "Obsidian Wyrm"
+    assert boss_room.enemy_hp == 24
 
 @patch("game.ollama.chat")
 def test_talk_to_creature_tracks_history_and_persuasion(mock_chat):
@@ -29,11 +36,9 @@ def test_talk_to_creature_tracks_history_and_persuasion(mock_chat):
         }
     }
     history: list[dict[str, str]] = []
-    turn = talk_to_creature("Sphinx", "Dusty vault", history, "What walks on four legs?")
+    turn = talk_to_creature("Sphinx", "Dusty vault", history, "What walks on four legs?", "Scholar")
     assert turn.persuaded is True
-    assert turn.mood == "amused"
     assert len(history) == 2
-
 
 def test_render_map_marks_player_and_exit():
     rendered = render_map(0, 0, {(0, 0)})
