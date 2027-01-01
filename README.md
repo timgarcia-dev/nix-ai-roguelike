@@ -1,5 +1,7 @@
 # nix-ai-roguelike
 
+[![CI](https://github.com/timgarcia-dev/nix-ai-roguelike/actions/workflows/ci.yml/badge.svg)](https://github.com/timgarcia-dev/nix-ai-roguelike/actions/workflows/ci.yml)
+
 A terminal roguelike dungeon crawler powered by a **Pydantic-constrained Ollama Dungeon Master** inside a reproducible **Nix Flake** sandbox.
 
 ## Features
