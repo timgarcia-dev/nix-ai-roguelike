@@ -130,7 +130,7 @@ def play() -> None:
 
         while room.enemy_name and room.enemy_hp > 0 and hp > 0:
             console.print(f"[bold red]{room.enemy_name}[/] blocks your path! (Enemy HP: {room.enemy_hp})")
-            act = Prompt.ask("Action ([a]ttack, [n]egotiate, [f]lee)", choices=["a", "n", "f"], default="a")
+            act = Prompt.ask("Action (\[a]ttack, \[n]egotiate, \[f]lee)", choices=["a", "n", "f"], default="a")
             if act == "a":
                 dmg = random.randint(4, 8)
                 room.enemy_hp = max(0, room.enemy_hp - dmg)
