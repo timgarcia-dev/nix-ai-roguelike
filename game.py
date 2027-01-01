@@ -37,7 +37,7 @@ class DialogueTurn(BaseModel):
 
 
 class Player(BaseModel):
-    char_class: Literal["Warrior", "Rogue", "Scholar"]
+    char_class: str
     hp: int
     max_hp: int
     atk_bonus: int
@@ -73,8 +73,52 @@ CLASSES: dict[str, dict] = {
 }
 
 
-def create_player(choice: str) -> Player:
-    spec = CLASSES.get(choice, CLASSES["1"])
+class ArchetypeSpec(BaseModel):
+    title: str = Field(..., description="Theme-specific class name (2-3 words max).")
+    starter_item: str = Field(..., description="Theme-specific starter item name (2-3 words max).")
+
+
+class ThemeArchetypes(BaseModel):
+    bruiser: ArchetypeSpec = Field(..., description="Tanky frontline fighter archetype.")
+    trickster: ArchetypeSpec = Field(..., description="Stealthy high-crit agile archetype.")
+    mystic: ArchetypeSpec = Field(..., description="Tech/magic scholar healer archetype.")
+
+
+def generate_theme_archetypes(theme: str) -> dict[str, dict]:
+    """Generate theme-matched class titles and starter items while keeping balanced stat presets."""
+    specs = {k: {**v, "starter": v["starter"].model_copy()} for k, v in CLASSES.items()}
+    if theme.strip().lower() in {"", "classic"}:
+        return specs
+
+    world_theme = describe_theme(theme)
+    prompt = (
+        f"Create 3 playable character class titles and matching starter item names for a '{world_theme}' roguelike: "
+        "1) bruiser (heavy frontline fighter, healing item), "
+        "2) trickster (agile stealth/crit specialist, offensive gadget/relic), "
+        "3) mystic (scholar/tech/magic specialist, burst/support relic). Keep names punchy (1-3 words)."
+    )
+    try:
+        res = ollama.chat(
+            model=MODEL,
+            messages=[{"role": "user", "content": prompt}],
+            format=ThemeArchetypes.model_json_schema(),
+            options={"temperature": 0.6},
+        )
+        parsed = ThemeArchetypes.model_validate_json(res["message"]["content"])
+        mapping = [("1", parsed.bruiser), ("2", parsed.trickster), ("3", parsed.mystic)]
+        for key, arch in mapping:
+            if arch.title.strip():
+                specs[key]["char_class"] = arch.title.strip()
+            if arch.starter_item.strip():
+                specs[key]["starter"].name = arch.starter_item.strip()
+    except LLM_ERRORS:
+        pass
+    return specs
+
+
+def create_player(choice: str, class_table: dict[str, dict] | None = None) -> Player:
+    table = class_table or CLASSES
+    spec = table.get(choice, table["1"])
     return Player(
         char_class=spec["char_class"],
         hp=spec["hp"],
@@ -248,7 +292,7 @@ def use_inventory_item(player: Player, room: RoomEncounter) -> bool:
 
     item = player.inventory.pop(int(pick) - 1)
     if item.kind == "healing":
-        bonus = 2 if player.char_class == "Scholar" else 0
+        bonus = 2 if player.max_hp == 22 else 0
         healed = min(player.max_hp - player.hp, item.power + bonus)
         player.hp += healed
         console.print(f"[bold green]Used {item.name} and restored {healed} HP![/]")
@@ -294,15 +338,19 @@ def play() -> None:
     )
     theme = Prompt.ask("World theme / seed", default="classic")
 
-    console.print("  [bold]1.[/] Warrior (32 HP, +2 ATK, Field Ration)")
-    console.print("  [bold]2.[/] Rogue   (25 HP, 40% Crit, Flash Grenade)")
-    console.print("  [bold]3.[/] Scholar (22 HP, +2 Heal Efficiency, Arcane Surge)")
+    with console.status(f"[cyan]Generating '{theme}' classes & world...[/]"):
+        class_table = generate_theme_archetypes(theme)
+        flavor = generate_theme_flavor(theme)
+
+    c1, c2, c3 = class_table["1"], class_table["2"], class_table["3"]
+    console.print(f"  [bold]1.[/] {c1['char_class']} (32 HP, +2 ATK, {c1['starter'].name})")
+    console.print(f"  [bold]2.[/] {c2['char_class']} (25 HP, 40% Crit, {c2['starter'].name})")
+    console.print(f"  [bold]3.[/] {c3['char_class']} (22 HP, +2 Heal Efficiency, {c3['starter'].name})")
     class_pick = Prompt.ask("Select class", choices=["1", "2", "3"], default="1")
-    player = create_player(class_pick)
+    player = create_player(class_pick, class_table)
 
     px, py = 0, 0
-    with console.status(f"[cyan]Generating '{theme}' world...[/]"):
-        flavor = generate_theme_flavor(theme)
+    with console.status(f"[cyan]Weaving entrance to '{theme}'...[/]"):
         rooms: dict[tuple[int, int], RoomEncounter] = {(0, 0): generate_room(0, 0, 1, player.char_class, theme)}
     visited = {(0, 0)}
 

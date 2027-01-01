@@ -3,7 +3,7 @@ from unittest.mock import patch
 from game import (
     create_player,
     generate_room,
-    generate_theme_flavor,
+    generate_theme_archetypes, generate_theme_flavor,
     render_map,
     talk_to_creature,
 )
@@ -67,7 +67,21 @@ def test_generate_room_passes_custom_theme_to_llm(mock_chat):
 
 
 @patch("game.ollama.chat")
-def test_generate_theme_flavor_returns_clean_verb(mock_chat):
+def test_generate_theme_archetypes, generate_theme_flavor_returns_clean_verb(mock_chat):
     mock_chat.return_value = {"message": {"content": '{"attack_verb": "Blast!"}'}}
-    flavor = generate_theme_flavor("cyberpunk space station")
+    flavor = generate_theme_archetypes, generate_theme_flavor("cyberpunk space station")
     assert flavor.attack_verb == "blast"
+
+
+@patch("game.ollama.chat")
+def test_generate_theme_archetypes_customizes_titles_and_items(mock_chat):
+    mock_chat.return_value = {
+        "message": {
+            "content": '{"bruiser": {"title": "Street Samurai", "starter_item": "Stim Pack"}, "trickster": {"title": "Netrunner", "starter_item": "EMP Spike"}, "mystic": {"title": "Technomancer", "starter_item": "Nano Swarm"}}'
+        }
+    }
+    table = generate_theme_archetypes("cyberpunk space station")
+    player = create_player("2", table)
+    assert player.char_class == "Netrunner"
+    assert player.inventory[0].name == "EMP Spike"
+    assert player.crit_chance == 0.40
