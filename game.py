@@ -16,21 +16,21 @@ LLM_ERRORS = (ollama.ResponseError, ollama.RequestError, ValidationError, OSErro
 
 
 class LootItem(BaseModel):
-    name: str = Field(..., description="Short fantasy item name.")
+    name: str = Field(..., description="Short theme-appropriate item name.")
     kind: Literal["healing", "weapon", "relic"] = Field(default="healing")
     power: int = Field(default=4, ge=1, le=12, description="Heal HP, +ATK bonus, or relic burst damage.")
 
 
 class RoomEncounter(BaseModel):
-    atmosphere: str = Field(..., description="1-2 vivid sentences describing the dungeon room.")
-    enemy_name: str | None = Field(default=None, description="Monster name, or null if safe.")
+    atmosphere: str = Field(..., description="1-2 vivid sentences describing the room matching the chosen theme.")
+    enemy_name: str | None = Field(default=None, description="Theme-appropriate enemy name, or null if safe.")
     enemy_hp: int = Field(default=0, ge=0, le=35)
     enemy_attack: int = Field(default=0, ge=0, le=7)
-    loot: LootItem | None = Field(default=None, description="Optional item found in the chamber.")
+    loot: LootItem | None = Field(default=None, description="Optional theme-appropriate item found in the room.")
 
 
 class DialogueTurn(BaseModel):
-    reply: str = Field(..., description="1-3 sentence in-character response from the creature.")
+    reply: str = Field(..., description="1-3 sentence in-character response matching the dungeon theme.")
     mood: str = Field(..., description="One-word mood: hostile, wary, intrigued, amused, or peaceful.")
     persuaded: bool = Field(..., description="True only if the creature decides to stop fighting and let the player pass.")
     attacks_now: bool = Field(..., description="True if the player insulted or provoked the creature into attacking immediately.")
@@ -52,7 +52,7 @@ CLASSES: dict[str, dict] = {
         "max_hp": 32,
         "atk_bonus": 2,
         "crit_chance": 0.15,
-        "starter": LootItem(name="Iron Ration", kind="healing", power=6),
+        "starter": LootItem(name="Field Ration", kind="healing", power=6),
     },
     "2": {
         "char_class": "Rogue",
@@ -60,7 +60,7 @@ CLASSES: dict[str, dict] = {
         "max_hp": 25,
         "atk_bonus": 1,
         "crit_chance": 0.40,
-        "starter": LootItem(name="Smoke Bomb", kind="relic", power=8),
+        "starter": LootItem(name="Flash Grenade", kind="relic", power=8),
     },
     "3": {
         "char_class": "Scholar",
@@ -68,7 +68,7 @@ CLASSES: dict[str, dict] = {
         "max_hp": 22,
         "atk_bonus": 0,
         "crit_chance": 0.20,
-        "starter": LootItem(name="Aether Tome", kind="relic", power=10),
+        "starter": LootItem(name="Arcane Surge", kind="relic", power=10),
     },
 }
 
@@ -85,22 +85,43 @@ def create_player(choice: str) -> Player:
     )
 
 
-def generate_room(x: int, y: int, depth: int, char_class: str = "Warrior") -> RoomEncounter:
-    """Ask the local Ollama Dungeon Master for a schema-locked room or final boss encounter."""
-    if (x, y) == (0, 0):
-        return RoomEncounter(
-            atmosphere="Torchlight flickers across damp flagstones at the dungeon entrance.",
-        )
+def describe_theme(theme: str) -> str:
+    """Normalize 'classic' into a rich dark-fantasy D&D prompt, or pass custom user themes straight through."""
+    cleaned = theme.strip()
+    if not cleaned or cleaned.lower() == "classic":
+        return "classic D&D dark-fantasy dungeon (skeletons, goblins, liches, potions, enchanted swords)"
+    return cleaned
 
+
+def generate_room(
+    x: int,
+    y: int,
+    depth: int,
+    char_class: str = "Warrior",
+    theme: str = "classic",
+) -> RoomEncounter:
+    """Ask the local Ollama Dungeon Master for a schema-locked, theme-matched room or final boss encounter."""
+    world_theme = describe_theme(theme)
     is_boss = (x, y) == (GRID_SIZE - 1, GRID_SIZE - 1)
-    if is_boss:
+
+    if (x, y) == (0, 0):
+        if theme.strip().lower() in {"", "classic"}:
+            return RoomEncounter(
+                atmosphere="Torchlight flickers across damp flagstones at the dungeon entrance.",
+            )
         prompt = (
-            f"Create an epic dark-fantasy FINAL BOSS guarding the dungeon exit against a {char_class}. "
-            "Set enemy_hp between 22 and 28, enemy_attack between 4 and 6, and loot to a legendary relic."
+            f"Write a 1-2 sentence starting entrance description for a roguelike set in this theme: {world_theme}. "
+            "Set enemy_name=null, enemy_hp=0, enemy_attack=0, and loot=null."
+        )
+    elif is_boss:
+        prompt = (
+            f"Create an epic FINAL BOSS guarding the exit in a '{world_theme}' setting against a {char_class}. "
+            "Set enemy_hp between 22 and 28, enemy_attack between 4 and 6, and loot to a legendary theme-fitting relic."
         )
     else:
         prompt = (
-            f"Generate a dark-fantasy dungeon encounter for room ({x},{y}) at depth {depth}. "
+            f"Generate a roguelike room encounter for sector ({x},{y}) at depth {depth} in a '{world_theme}' setting. "
+            "Every detail (atmosphere, enemy_name, loot name) MUST fit the theme. "
             "Keep stats balanced: enemy_hp between 6 and 16, enemy_attack between 2 and 4. "
             "Include occasional loot (kind='healing' with power 4-7, or kind='weapon'/'relic' with power 2-5). "
             "Make roughly 30% of rooms empty of enemies."
@@ -114,15 +135,21 @@ def generate_room(x: int, y: int, depth: int, char_class: str = "Warrior") -> Ro
             options={"temperature": 0.75},
         )
         encounter = RoomEncounter.model_validate_json(res["message"]["content"])
-        if is_boss and not encounter.enemy_name:
-            encounter.enemy_name = "Archon of Ash"
+        if (x, y) == (0, 0):
+            encounter.enemy_name = None
+            encounter.enemy_hp = 0
+            encounter.enemy_attack = 0
+        elif is_boss and not encounter.enemy_name:
+            encounter.enemy_name = "Dread Overseer"
             encounter.enemy_hp = 24
             encounter.enemy_attack = 5
         return encounter
     except LLM_ERRORS:
+        if (x, y) == (0, 0):
+            return RoomEncounter(atmosphere="You step across the threshold into an uncharted frontier.")
         if is_boss:
             return RoomEncounter(
-                atmosphere="A towering obsidian altar hums before the exit stairs—guarded by a Wyrm!",
+                atmosphere="A towering obsidian altar hums before the exit—guarded by a Wyrm!",
                 enemy_name="Obsidian Wyrm",
                 enemy_hp=24,
                 enemy_attack=5,
@@ -144,11 +171,13 @@ def talk_to_creature(
     history: list[dict[str, str]],
     player_line: str,
     char_class: str = "Warrior",
+    theme: str = "classic",
 ) -> DialogueTurn:
-    """Continue a multi-turn in-character conversation with a dungeon creature."""
+    """Continue a multi-turn in-character conversation matching the world theme."""
+    world_theme = describe_theme(theme)
     system_prompt = (
-        f"You are {enemy_name} in a dark-fantasy dungeon ({atmosphere}). "
-        f"You are speaking to a {char_class}. Roleplay naturally in 1-3 vivid sentences. "
+        f"You are {enemy_name} in a '{world_theme}' setting ({atmosphere}). "
+        f"You are speaking to a {char_class}. Roleplay naturally in 1-3 vivid sentences matching the genre. "
         "Set persuaded=true only when the player genuinely wins you over or solves your challenge. "
         "Set attacks_now=true if the player threatens, mocks, or bores you."
     )
@@ -166,7 +195,7 @@ def talk_to_creature(
         return turn
     except LLM_ERRORS:
         return DialogueTurn(
-            reply=f"{enemy_name} eyes you silently in the torchlight.",
+            reply=f"{enemy_name} eyes you silently.",
             mood="wary",
             persuaded=False,
             attacks_now=False,
@@ -199,11 +228,11 @@ def use_inventory_item(player: Player, room: RoomEncounter) -> bool:
     else:
         if room.enemy_name and room.enemy_hp > 0:
             room.enemy_hp = max(0, room.enemy_hp - item.power)
-            console.print(f"[bold magenta]Unleashed {item.name} for {item.power} arcane damage![/]")
+            console.print(f"[bold magenta]Unleashed {item.name} for {item.power} burst damage![/]")
         else:
             healed = min(player.max_hp - player.hp, item.power)
             player.hp += healed
-            console.print(f"[bold magenta]{item.name} hums with warmth, restoring {healed} HP.[/]")
+            console.print(f"[bold magenta]{item.name} hums with energy, restoring {healed} HP.[/]")
     return True
 
 
@@ -225,23 +254,34 @@ def render_map(px: int, py: int, visited: set[tuple[int, int]]) -> str:
 
 
 def play() -> None:
-    console.print(Panel("[bold cyan]NIX-AI-ROGUELIKE[/]\nChoose your class and reach [bold yellow]X[/] to escape!"))
-    console.print("  [bold]1.[/] Warrior (32 HP, +2 ATK, Iron Ration)")
-    console.print("  [bold]2.[/] Rogue   (25 HP, 40% Crit, Smoke Bomb)")
-    console.print("  [bold]3.[/] Scholar (22 HP, +2 Heal Efficiency, Aether Tome)")
+    console.print(
+        Panel(
+            "[bold cyan]NIX-AI-ROGUELIKE[/]\n"
+            "Enter a world theme (e.g. [italic]classic[/], [italic]cyberpunk space station[/], "
+            "[italic]haunted pirate ship[/], [italic]underwater laboratory[/])\n"
+            "and reach [bold yellow]X[/] to escape!"
+        )
+    )
+    theme = Prompt.ask("World theme / seed", default="classic")
+
+    console.print("  [bold]1.[/] Warrior (32 HP, +2 ATK, Field Ration)")
+    console.print("  [bold]2.[/] Rogue   (25 HP, 40% Crit, Flash Grenade)")
+    console.print("  [bold]3.[/] Scholar (22 HP, +2 Heal Efficiency, Arcane Surge)")
     class_pick = Prompt.ask("Select class", choices=["1", "2", "3"], default="1")
     player = create_player(class_pick)
 
     px, py = 0, 0
-    rooms: dict[tuple[int, int], RoomEncounter] = {(0, 0): generate_room(0, 0, 1, player.char_class)}
+    with console.status(f"[cyan]Generating '{theme}' world...[/]"):
+        rooms: dict[tuple[int, int], RoomEncounter] = {(0, 0): generate_room(0, 0, 1, player.char_class, theme)}
     visited = {(0, 0)}
 
     while player.hp > 0:
         room = rooms[(px, py)]
         bag = ", ".join(i.name for i in player.inventory) or "empty"
         status = (
-            f"[bold]{player.char_class}[/] | HP: [bold red]{player.hp}/{player.max_hp}[/] "
-            f"| ATK: [yellow]+{player.atk_bonus}[/] | Pos: ({px},{py})\nBag: [cyan]{bag}[/]"
+            f"[bold]{player.char_class}[/] | Theme: [magenta]{theme}[/] | "
+            f"HP: [bold red]{player.hp}/{player.max_hp}[/] | ATK: [yellow]+{player.atk_bonus}[/] | Pos: ({px},{py})\n"
+            f"Bag: [cyan]{bag}[/]"
         )
         console.print(Panel(f"{render_map(px, py, visited)}\n\n{status}\n\n[italic]{room.atmosphere}[/]"))
 
@@ -278,7 +318,7 @@ def play() -> None:
                         break
                     with console.status(f"[cyan]{room.enemy_name} considers your words...[/]"):
                         turn = talk_to_creature(
-                            room.enemy_name, room.atmosphere, chat_history, pitch, player.char_class
+                            room.enemy_name, room.atmosphere, chat_history, pitch, player.char_class, theme
                         )
                     console.print(f"[bold yellow]{room.enemy_name}[/] [dim]({turn.mood})[/]: [italic]\"{turn.reply}\"[/]")
                     if turn.persuaded:
@@ -299,7 +339,7 @@ def play() -> None:
             return
 
         if (px, py) == (GRID_SIZE - 1, GRID_SIZE - 1) and room.enemy_hp <= 0:
-            console.print(f"[bold gold1]You vanquished {room.enemy_name} and escaped the dungeon! Victory![/]")
+            console.print(f"[bold gold1]You vanquished {room.enemy_name} and escaped! Victory![/]")
             return
 
         move = Prompt.ask(
@@ -325,7 +365,7 @@ def play() -> None:
         px, py = nx, ny
         if (px, py) not in rooms:
             with console.status("[cyan]The Dungeon Master weaves the next chamber...[/]"):
-                rooms[(px, py)] = generate_room(px, py, px + py + 1, player.char_class)
+                rooms[(px, py)] = generate_room(px, py, px + py + 1, player.char_class, theme)
         visited.add((px, py))
 
 

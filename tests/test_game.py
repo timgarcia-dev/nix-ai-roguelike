@@ -45,3 +45,16 @@ def test_render_map_marks_player_and_exit():
     rendered = render_map(0, 0, {(0, 0)})
     assert "@" in rendered
     assert "X" in rendered
+
+
+@patch("game.ollama.chat")
+def test_generate_room_passes_custom_theme_to_llm(mock_chat):
+    mock_chat.return_value = {
+        "message": {
+            "content": '{"atmosphere": "Neon sparks rain across a zero-gravity docking bay.", "enemy_name": "Rogue Security Drone", "enemy_hp": 10, "enemy_attack": 3, "loot": {"name": "Plasma Torch", "kind": "weapon", "power": 3}}'
+        }
+    }
+    room = generate_room(1, 1, 3, "Rogue", theme="cyberpunk space station")
+    sent_prompt = mock_chat.call_args.kwargs["messages"][0]["content"]
+    assert "cyberpunk space station" in sent_prompt
+    assert room.enemy_name == "Rogue Security Drone"
