@@ -1,6 +1,6 @@
 from unittest.mock import patch
 
-from game import generate_room, negotiate_with_enemy, render_map
+from game import generate_room, render_map, talk_to_creature
 
 
 @patch("game.ollama.chat")
@@ -22,14 +22,17 @@ def test_generate_room_falls_back_gracefully(mock_chat):
 
 
 @patch("game.ollama.chat")
-def test_negotiate_with_enemy_persuaded(mock_chat):
+def test_talk_to_creature_tracks_history_and_persuasion(mock_chat):
     mock_chat.return_value = {
         "message": {
-            "content": '{"reply": "Your tribute satisfies me. Pass, mortal.", "persuaded": true}'
+            "content": '{"reply": "A fair riddle. Pass, traveler.", "mood": "amused", "persuaded": true, "attacks_now": false}'
         }
     }
-    outcome = negotiate_with_enemy("Gatekeeper", "Iron hall", "I offer ancient lore.")
-    assert outcome.persuaded is True
+    history: list[dict[str, str]] = []
+    turn = talk_to_creature("Sphinx", "Dusty vault", history, "What walks on four legs?")
+    assert turn.persuaded is True
+    assert turn.mood == "amused"
+    assert len(history) == 2
 
 
 def test_render_map_marks_player_and_exit():

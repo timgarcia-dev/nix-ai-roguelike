@@ -23,9 +23,11 @@ class RoomEncounter(BaseModel):
     heal_amount: int = Field(default=0, ge=0, le=10)
 
 
-class NegotiationOutcome(BaseModel):
-    reply: str = Field(..., description="1-2 sentence in-character response from the monster.")
-    persuaded: bool = Field(..., description="True if the player's argument convinced the monster to stand down.")
+class DialogueTurn(BaseModel):
+    reply: str = Field(..., description="1-3 sentence in-character response from the creature.")
+    mood: str = Field(..., description="One-word mood: hostile, wary, intrigued, amused, or peaceful.")
+    persuaded: bool = Field(..., description="True only if the creature decides to stop fighting and let the player pass.")
+    attacks_now: bool = Field(..., description="True if the player insulted or provoked the creature into attacking immediately.")
 
 
 def generate_room(x: int, y: int, depth: int) -> RoomEncounter:
@@ -69,26 +71,37 @@ def generate_room(x: int, y: int, depth: int) -> RoomEncounter:
         )
 
 
-def negotiate_with_enemy(enemy_name: str, atmosphere: str, pitch: str) -> NegotiationOutcome:
-    """Let the local LLM judge a player's free-text persuasion attempt."""
-    prompt = (
-        f"You are {enemy_name} inside a dark dungeon ({atmosphere}). "
-        f"The player says to you: '{pitch}'. "
-        "Respond in character (1-2 sentences). Set persuaded=true only if the player offers a clever, "
-        "cunning, or fitting bargain/threat; otherwise set persuaded=false."
+def talk_to_creature(
+    enemy_name: str,
+    atmosphere: str,
+    history: list[dict[str, str]],
+    player_line: str,
+) -> DialogueTurn:
+    """Continue a multi-turn in-character conversation with a dungeon creature."""
+    system_prompt = (
+        f"You are {enemy_name} in a dark-fantasy dungeon ({atmosphere}). "
+        "Roleplay naturally in 1-3 vivid sentences. You may answer questions about the dungeon, "
+        "demand a riddle/tribute, or banter. Set persuaded=true only when the player genuinely wins you over "
+        "or solves your challenge. Set attacks_now=true if the player threatens, mocks, or bores you."
     )
+    messages = [{"role": "system", "content": system_prompt}, *history, {"role": "user", "content": player_line}]
     try:
         res = ollama.chat(
             model=MODEL,
-            messages=[{"role": "user", "content": prompt}],
-            format=NegotiationOutcome.model_json_schema(),
-            options={"temperature": 0.6},
+            messages=messages,
+            format=DialogueTurn.model_json_schema(),
+            options={"temperature": 0.75},
         )
-        return NegotiationOutcome.model_validate_json(res["message"]["content"])
+        turn = DialogueTurn.model_validate_json(res["message"]["content"])
+        history.append({"role": "user", "content": player_line})
+        history.append({"role": "assistant", "content": turn.reply})
+        return turn
     except LLM_ERRORS:
-        return NegotiationOutcome(
-            reply=f"{enemy_name} snarls, unimpressed by your words.",
+        return DialogueTurn(
+            reply=f"{enemy_name} eyes you silently in the torchlight.",
+            mood="wary",
             persuaded=False,
+            attacks_now=False,
         )
 
 
@@ -128,9 +141,10 @@ def play() -> None:
             console.print(f"[bold green]Found {room.loot_name}! Restored {healed} HP.[/]")
             room.loot_name = None
 
+        chat_history: list[dict[str, str]] = []
         while room.enemy_name and room.enemy_hp > 0 and hp > 0:
             console.print(f"[bold red]{room.enemy_name}[/] blocks your path! (Enemy HP: {room.enemy_hp})")
-            act = Prompt.ask("Action (\[a]ttack, \[n]egotiate, \[f]lee)", choices=["a", "n", "f"], default="a")
+            act = Prompt.ask(r"Action (\[a]ttack, \[t]alk, \[f]lee)", choices=["a", "t", "f"], default="a")
             if act == "a":
                 dmg = random.randint(4, 8)
                 room.enemy_hp = max(0, room.enemy_hp - dmg)
@@ -138,17 +152,23 @@ def play() -> None:
                 if room.enemy_hp > 0:
                     hp = max(0, hp - room.enemy_attack)
                     console.print(f"{room.enemy_name} hits back for [red]{room.enemy_attack}[/] damage!")
-            elif act == "n":
-                pitch = Prompt.ask("What do you say?")
-                with console.status(f"[cyan]{room.enemy_name} considers your words...[/]"):
-                    outcome = negotiate_with_enemy(room.enemy_name, room.atmosphere, pitch)
-                console.print(f'[italic]"{outcome.reply}"[/]')
-                if outcome.persuaded:
-                    console.print(f"[bold green]{room.enemy_name} steps aside and lets you pass![/]")
-                    room.enemy_hp = 0
-                else:
-                    hp = max(0, hp - room.enemy_attack)
-                    console.print(f"[red]Negotiation failed! {room.enemy_name} strikes for {room.enemy_attack} damage![/]")
+            elif act == "t":
+                console.print(f"[dim]Speaking with {room.enemy_name} (type 'done' to step back)[/]")
+                while True:
+                    pitch = Prompt.ask("[bold cyan]You[/]")
+                    if pitch.strip().lower() in {"done", "exit", "bye"}:
+                        break
+                    with console.status(f"[cyan]{room.enemy_name} considers your words...[/]"):
+                        turn = talk_to_creature(room.enemy_name, room.atmosphere, chat_history, pitch)
+                    console.print(f"[bold yellow]{room.enemy_name}[/] [dim]({turn.mood})[/]: [italic]\"{turn.reply}\"[/]")
+                    if turn.persuaded:
+                        console.print(f"[bold green]{room.enemy_name} stands down and lets you pass![/]")
+                        room.enemy_hp = 0
+                        break
+                    if turn.attacks_now:
+                        hp = max(0, hp - room.enemy_attack)
+                        console.print(f"[red]{room.enemy_name} lunges mid-conversation for {room.enemy_attack} damage![/]")
+                        break
             else:
                 console.print("[yellow]You scramble back toward the entrance![/]")
                 px = max(0, px - 1)
