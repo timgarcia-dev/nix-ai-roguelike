@@ -9,7 +9,7 @@ def test_create_player_classes():
     scholar = create_player("3")
     assert warrior.char_class == "Warrior" and warrior.atk_bonus == 2
     assert rogue.char_class == "Rogue" and rogue.crit_chance == 0.40
-    assert scholar.char_class == "Scholar" and scholar.inventory[0].name == "Aether Tome"
+    assert scholar.char_class == "Scholar" and scholar.inventory[0].name == "Arcane Surge"
 
 @patch("game.ollama.chat")
 def test_generate_room_parses_structured_llm_output_with_loot(mock_chat):
