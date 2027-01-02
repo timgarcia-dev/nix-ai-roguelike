@@ -19,6 +19,10 @@ class LootItem(BaseModel):
     name: str = Field(..., description="Short theme-appropriate item name.")
     kind: Literal["healing", "weapon", "relic"] = Field(default="healing")
     power: int = Field(default=4, ge=1, le=12, description="Heal HP, +ATK bonus, or relic burst damage.")
+    effect: Literal["none", "vampiric", "stunning", "silver_tongue", "piercing"] = Field(
+        default="none",
+        description="Special perk: vampiric (heals on hit), stunning (chance to skip enemy turn), silver_tongue (easier persuasion), piercing (bonus crit damage), or none.",
+    )
 
 
 class RoomEncounter(BaseModel):
@@ -42,6 +46,7 @@ class Player(BaseModel):
     max_hp: int
     atk_bonus: int
     crit_chance: float
+    equipped_weapon: LootItem | None = None
     inventory: list[LootItem] = Field(default_factory=list)
 
 
@@ -197,7 +202,7 @@ def generate_room(
             f"Generate a roguelike room encounter for sector ({x},{y}) at depth {depth} in a '{world_theme}' setting. "
             "Every detail (atmosphere, enemy_name, loot name) MUST fit the theme. "
             "Keep stats balanced: enemy_hp between 6 and 16, enemy_attack between 2 and 4. "
-            "Include occasional loot (kind='healing' with power 4-7, or kind='weapon'/'relic' with power 2-5). "
+            "Include occasional loot (kind='healing' with power 4-7, or kind='weapon'/'relic' with power 2-5 and a fitting effect like vampiric, stunning, silver_tongue, or piercing). "
             "Make roughly 30% of rooms empty of enemies."
         )
 
@@ -249,13 +254,19 @@ def talk_to_creature(
 ) -> DialogueTurn:
     """Continue a multi-turn in-character conversation matching the world theme."""
     world_theme = describe_theme(theme)
+    charm_note = (
+        " The player carries an aura of uncanny silver-tongued influence—be noticeably more receptive to clever arguments."
+        if "silver_tongue" in player_line
+        else ""
+    )
+    clean_line = player_line.replace(" [silver_tongue]", "")
     system_prompt = (
         f"You are {enemy_name} in a '{world_theme}' setting ({atmosphere}). "
-        f"You are speaking to a {char_class}. Roleplay naturally in 1-3 vivid sentences matching the genre. "
+        f"You are speaking to a {char_class}. Roleplay naturally in 1-3 vivid sentences matching the genre.{charm_note} "
         "Set persuaded=true only when the player genuinely wins you over or solves your challenge. "
         "Set attacks_now=true if the player threatens, mocks, or bores you."
     )
-    messages = [{"role": "system", "content": system_prompt}, *history, {"role": "user", "content": player_line}]
+    messages = [{"role": "system", "content": system_prompt}, *history, {"role": "user", "content": clean_line}]
     try:
         res = ollama.chat(
             model=MODEL,
@@ -264,7 +275,7 @@ def talk_to_creature(
             options={"temperature": 0.75},
         )
         turn = DialogueTurn.model_validate_json(res["message"]["content"])
-        history.append({"role": "user", "content": player_line})
+        history.append({"role": "user", "content": clean_line})
         history.append({"role": "assistant", "content": turn.reply})
         return turn
     except LLM_ERRORS:
@@ -365,8 +376,19 @@ def play() -> None:
         console.print(Panel(f"{render_map(px, py, visited)}\n\n{status}\n\n[italic]{room.atmosphere}[/]"))
 
         if room.loot:
-            player.inventory.append(room.loot)
-            console.print(f"[bold green]Picked up {room.loot.name} ({room.loot.kind}, power {room.loot.power})![/]")
+            item = room.loot
+            fx = f", {item.effect}" if item.effect != "none" else ""
+            if item.kind == "weapon" and (
+                player.equipped_weapon is None or item.power > player.equipped_weapon.power
+            ):
+                if player.equipped_weapon:
+                    player.atk_bonus -= player.equipped_weapon.power
+                player.equipped_weapon = item
+                player.atk_bonus += item.power
+                console.print(f"[bold yellow]Equipped {item.name} (+{item.power} ATK{fx})![/]")
+            else:
+                player.inventory.append(item)
+                console.print(f"[bold green]Picked up {item.name} ({item.kind}, power {item.power}{fx})![/]")
             room.loot = None
 
         chat_history: list[dict[str, str]] = []
@@ -380,15 +402,23 @@ def play() -> None:
                 default="a",
             )
             if act == "a":
+                w_fx = player.equipped_weapon.effect if player.equipped_weapon else "none"
                 base = random.randint(4, 7) + player.atk_bonus
                 crit = random.random() < player.crit_chance
-                dmg = base * 2 if crit else base
+                dmg = (base * 2 + (3 if w_fx == "piercing" else 0)) if crit else base
                 room.enemy_hp = max(0, room.enemy_hp - dmg)
                 tag = " [bold yellow](CRIT!)[/]" if crit else ""
                 console.print(f"You {flavor.attack_verb} {room.enemy_name} for [bold]{dmg}[/] damage!{tag}")
+                if w_fx == "vampiric" and player.hp < player.max_hp:
+                    healed = min(2, player.max_hp - player.hp)
+                    player.hp += healed
+                    console.print(f"[green]Vampiric drain restores {healed} HP![/]")
                 if room.enemy_hp > 0:
-                    player.hp = max(0, player.hp - room.enemy_attack)
-                    console.print(f"{room.enemy_name} hits back for [red]{room.enemy_attack}[/] damage!")
+                    if w_fx == "stunning" and random.random() < 0.35:
+                        console.print(f"[cyan]{room.enemy_name} is stunned and loses its turn![/]")
+                    else:
+                        player.hp = max(0, player.hp - room.enemy_attack)
+                        console.print(f"{room.enemy_name} hits back for [red]{room.enemy_attack}[/] damage!")
             elif act == "u":
                 use_inventory_item(player, room)
             elif act == "t":
@@ -398,8 +428,12 @@ def play() -> None:
                     if pitch.strip().lower() in {"done", "exit", "bye"}:
                         break
                     with console.status(f"[cyan]{room.enemy_name} considers your words...[/]"):
+                        has_charm = any(i.effect == "silver_tongue" for i in player.inventory) or (
+                            player.equipped_weapon is not None and player.equipped_weapon.effect == "silver_tongue"
+                        )
+                        tagged_pitch = f"{pitch} [silver_tongue]" if has_charm else pitch
                         turn = talk_to_creature(
-                            room.enemy_name, room.atmosphere, chat_history, pitch, player.char_class, theme
+                            room.enemy_name, room.atmosphere, chat_history, tagged_pitch, player.char_class, theme
                         )
                     console.print(f"[bold yellow]{room.enemy_name}[/] [dim]({turn.mood})[/]: [italic]\"{turn.reply}\"[/]")
                     if turn.persuaded:

@@ -90,3 +90,16 @@ def test_generate_theme_archetypes_customizes_titles_and_items(mock_chat):
     assert player.char_class == "Netrunner"
     assert player.inventory[0].name == "EMP Spike"
     assert player.crit_chance == 0.40
+
+@patch("game.ollama.chat")
+def test_loot_item_effects_and_silver_tongue_persuasion(mock_chat):
+    mock_chat.return_value = {
+        "message": {
+            "content": '{"reply": "Your silver tongue sways me.", "mood": "peaceful", "persuaded": true, "attacks_now": false}'
+        }
+    }
+    history: list[dict[str, str]] = []
+    turn = talk_to_creature("Guard", "Vault door", history, "Let me pass [silver_tongue]", "Rogue", "classic")
+    sent_system = mock_chat.call_args.kwargs["messages"][0]["content"]
+    assert "silver-tongued" in sent_system
+    assert turn.persuaded is True
